@@ -1,0 +1,21 @@
+{
+  "name": "محول الصور الذكي | PDF & OCR",
+  "short_name": "محول الصور",
+  "description": "تحويل الصور إلى PDF واستخراج النصوص وتعديلها وطباعتها",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f1f5f9",
+  "theme_color": "#1e3a8a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
