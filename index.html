@@ -64,6 +64,18 @@
     .progress-label { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:.8rem; font-weight:700; color:#0f172a; }
     .empty-state { text-align:center; padding:40px 20px; color:var(--muted); background:var(--card); border-radius:var(--radius); border:1px dashed var(--border); }
     #printArea { display:none; }
+
+    .edit-modal { display:none; position:fixed; inset:0; z-index:1000; background:rgba(2,6,23,.94); color:#fff; padding:14px; overflow:auto; }
+    .edit-modal.open { display:flex; flex-direction:column; }
+    .edit-top,.edit-bottom { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+    .edit-top { min-height:48px; margin-bottom:12px; }
+    .edit-stage { flex:1; min-height:45vh; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+    #editCanvas { display:block; max-width:100%; max-height:68vh; touch-action:none; background:#111; }
+    .edit-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:14px; }
+    .edit-modal button { color:#111827; background:#fff; border:0; border-radius:999px; padding:10px 16px; font-weight:800; }
+    .edit-modal .edit-done { background:#2563eb; color:white; }
+    .edit-hint { text-align:center; color:#cbd5e1; font-size:.88rem; margin:8px 0; }
+
     @media print {
       body * { visibility:hidden; }
       #printArea,#printArea * { visibility:visible; }
@@ -95,6 +107,18 @@
     </div>
   </div>
   <div id="printArea"></div>
+  <section class="edit-modal" id="imageEditor" aria-modal="true" role="dialog" aria-label="تحرير الصورة">
+    <div class="edit-top"><strong>تحرير الصورة</strong><button type="button" id="closeEditorBtn">إغلاق ✕</button></div>
+    <p class="edit-hint">اسحب زوايا الإطار لتحديد الجزء المطلوب من الصورة، ويمكنك التراجع أو إعادة التعديل.</p>
+    <div class="edit-stage"><canvas id="editCanvas"></canvas></div>
+    <div class="edit-actions">
+      <button type="button" id="editorUndoBtn">↶ تراجع</button>
+      <button type="button" id="editorRedoBtn">↷ إعادة</button>
+      <button type="button" id="editorRotateBtn">⟳ تدوير 90°</button>
+      <button type="button" id="editorResetBtn">إعادة ضبط</button>
+      <button type="button" class="edit-done" id="applyEditorBtn">تم وحفظ التعديل</button>
+    </div>
+  </section>
   <script>
     const state = { images: [], fontSize: 16 };
     const uploadZone = document.getElementById('uploadZone');
@@ -144,7 +168,7 @@
       state.images.forEach((img,index) => {
         const card = document.createElement('div');
         card.className = 'img-card';
-        card.innerHTML = `<div class="badge">صفحة ${index+1}</div><div class="img-preview-box"><img src="${img.dataUrl}" style="transform:rotate(${img.rotation}deg);" /></div><div class="img-actions"><button class="btn-outline" onclick="moveImage(${index},-1)" title="تقديم">▶</button><button class="btn-outline" onclick="moveImage(${index},1)" title="تأخير">◀</button><button class="btn-outline" onclick="rotateImage(${index})" title="تدوير 90°">🔄</button><button class="btn-danger" onclick="removeImage(${index})" title="حذف">🗑️</button></div>`;
+        card.innerHTML = `<div class="badge">صفحة ${index+1}</div><div class="img-preview-box"><img src="${img.dataUrl}" style="transform:rotate(${img.rotation}deg);" /></div><div class="img-actions"><button class="btn-outline" onclick="moveImage(${index},-1)" title="تقديم">▶</button><button class="btn-outline" onclick="moveImage(${index},1)" title="تأخير">◀</button><button class="btn-outline" onclick="rotateImage(${index})" title="تدوير 90°">🔄</button><button class="btn-primary" onclick="openImageEditor(${index})" title="تحرير وقص الصورة">✂️ تحرير</button><button class="btn-danger" onclick="removeImage(${index})" title="حذف">🗑️</button></div>`;
         imagesContainer.appendChild(card);
         const opt = document.createElement('option');
         opt.value = index; opt.textContent = `صفحة ${index+1} - ${img.name}`;
@@ -246,6 +270,95 @@
       const content=document.createElement('div');content.className='print-text-content';content.dir=ocrText.dir||'rtl';content.textContent=ocrText.value;printArea.replaceChildren(content);window.print();
     });
     window.addEventListener('afterprint',()=>{printArea.innerHTML='';});
+
+
+    // Image editor: draggable crop frame, rotate, undo/redo, and apply to the selected image.
+    const editor = document.getElementById('imageEditor');
+    const editCanvas = document.getElementById('editCanvas');
+    const editCtx = editCanvas.getContext('2d');
+    let editingIndex = -1, editImage = new Image(), cropRect = null, editHistory = [], editHistoryPos = -1, dragCorner = -1;
+    const cloneRect = r => ({x:r.x,y:r.y,w:r.w,h:r.h});
+    function saveEditorState() {
+      const snap = cloneRect(cropRect);
+      editHistory = editHistory.slice(0, editHistoryPos + 1);
+      editHistory.push(snap); editHistoryPos = editHistory.length - 1;
+      updateEditorButtons();
+    }
+    function updateEditorButtons() {
+      document.getElementById('editorUndoBtn').disabled = editHistoryPos <= 0;
+      document.getElementById('editorRedoBtn').disabled = editHistoryPos >= editHistory.length - 1;
+    }
+    function drawEditor() {
+      if (!editImage.naturalWidth) return;
+      const maxW = Math.min(window.innerWidth - 32, 1000), maxH = Math.max(260, window.innerHeight * .62);
+      const scale = Math.min(maxW/editImage.naturalWidth, maxH/editImage.naturalHeight, 1);
+      editCanvas.width = editImage.naturalWidth; editCanvas.height = editImage.naturalHeight;
+      editCanvas.style.width = Math.round(editImage.naturalWidth*scale)+'px';
+      editCanvas.style.height = Math.round(editImage.naturalHeight*scale)+'px';
+      editCtx.clearRect(0,0,editCanvas.width,editCanvas.height);
+      editCtx.drawImage(editImage,0,0);
+      const r=cropRect, corners=[[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h]];
+      editCtx.fillStyle='rgba(0,0,0,.48)';
+      editCtx.fillRect(0,0,editCanvas.width,r.y);
+      editCtx.fillRect(0,r.y+r.h,editCanvas.width,editCanvas.height-r.y-r.h);
+      editCtx.fillRect(0,r.y,r.x,r.h);
+      editCtx.fillRect(r.x+r.w,r.y,editCanvas.width-r.x-r.w,r.h);
+      editCtx.strokeStyle='#1687ff'; editCtx.lineWidth=Math.max(3,editCanvas.width/500); editCtx.strokeRect(r.x,r.y,r.w,r.h);
+      const radius=Math.max(12,editCanvas.width/65);
+      corners.forEach(([x,y])=>{editCtx.beginPath();editCtx.arc(x,y,radius,0,Math.PI*2);editCtx.fillStyle='#fff';editCtx.fill();editCtx.lineWidth= Math.max(3,editCanvas.width/600);editCtx.strokeStyle='#1687ff';editCtx.stroke();});
+    }
+    window.openImageEditor = index => {
+      editingIndex=index;
+      const item=state.images[index];
+      editImage=new Image();
+      editImage.onload=()=>{
+        const inset=Math.round(Math.min(editImage.naturalWidth,editImage.naturalHeight)*.035);
+        cropRect={x:inset,y:inset,w:Math.max(1,editImage.naturalWidth-inset*2),h:Math.max(1,editImage.naturalHeight-inset*2)};
+        editHistory=[];editHistoryPos=-1;saveEditorState();drawEditor();editor.classList.add('open');
+      };
+      editImage.src=item.dataUrl;
+    };
+    function editorPoint(e) {
+      const b=editCanvas.getBoundingClientRect();
+      return {x:(e.clientX-b.left)*editCanvas.width/b.width,y:(e.clientY-b.top)*editCanvas.height/b.height};
+    }
+    editCanvas.addEventListener('pointerdown',e=>{
+      if(!cropRect)return;
+      const p=editorPoint(e),r=cropRect,threshold=Math.max(30,editCanvas.width/18);
+      const pts=[[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h]];
+      dragCorner=pts.findIndex(([x,y])=>Math.hypot(p.x-x,p.y-y)<threshold);
+      if(dragCorner>=0)editCanvas.setPointerCapture(e.pointerId);
+    });
+    editCanvas.addEventListener('pointermove',e=>{
+      if(dragCorner<0||!cropRect)return;
+      const p=editorPoint(e),min= Math.max(20,Math.min(editCanvas.width,editCanvas.height)*.04),r=cropRect;
+      let left=r.x,top=r.y,right=r.x+r.w,bottom=r.y+r.h;
+      if(dragCorner===0||dragCorner===2)left=Math.max(0,Math.min(p.x,right-min));
+      if(dragCorner===1||dragCorner===3)right=Math.min(editCanvas.width,Math.max(p.x,left+min));
+      if(dragCorner===0||dragCorner===1)top=Math.max(0,Math.min(p.y,bottom-min));
+      if(dragCorner===2||dragCorner===3)bottom=Math.min(editCanvas.height,Math.max(p.y,top+min));
+      cropRect={x:left,y:top,w:right-left,h:bottom-top};drawEditor();
+    });
+    const finishCropDrag=()=>{if(dragCorner>=0){dragCorner=-1;saveEditorState();}};
+    editCanvas.addEventListener('pointerup',finishCropDrag);
+    editCanvas.addEventListener('pointercancel',finishCropDrag);
+    document.getElementById('editorUndoBtn').addEventListener('click',()=>{if(editHistoryPos>0){cropRect=cloneRect(editHistory[--editHistoryPos]);drawEditor();updateEditorButtons();}});
+    document.getElementById('editorRedoBtn').addEventListener('click',()=>{if(editHistoryPos<editHistory.length-1){cropRect=cloneRect(editHistory[++editHistoryPos]);drawEditor();updateEditorButtons();}});
+    document.getElementById('editorResetBtn').addEventListener('click',()=>{const inset=Math.round(Math.min(editImage.naturalWidth,editImage.naturalHeight)*.035);cropRect={x:inset,y:inset,w:editImage.naturalWidth-inset*2,h:editImage.naturalHeight-inset*2};saveEditorState();drawEditor();});
+    document.getElementById('editorRotateBtn').addEventListener('click',()=>{
+      const c=document.createElement('canvas'),ctx=c.getContext('2d');c.width=editImage.naturalHeight;c.height=editImage.naturalWidth;
+      ctx.translate(c.width/2,c.height/2);ctx.rotate(Math.PI/2);ctx.drawImage(editImage,-editImage.naturalWidth/2,-editImage.naturalHeight/2);
+      const rotated=new Image();rotated.onload=()=>{editImage=rotated;cropRect={x:0,y:0,w:c.width,h:c.height};editHistory=[];editHistoryPos=-1;saveEditorState();drawEditor();};rotated.src=c.toDataURL('image/png');
+    });
+    document.getElementById('applyEditorBtn').addEventListener('click',()=>{
+      if(editingIndex<0||!cropRect)return;
+      const r=cropRect,c=document.createElement('canvas');c.width=Math.round(r.w);c.height=Math.round(r.h);
+      c.getContext('2d').drawImage(editImage,r.x,r.y,r.w,r.h,0,0,c.width,c.height);
+      state.images[editingIndex].dataUrl=c.toDataURL('image/jpeg',.96);
+      state.images[editingIndex].rotation=0;editor.classList.remove('open');renderImages();editingIndex=-1;
+    });
+    document.getElementById('closeEditorBtn').addEventListener('click',()=>{editor.classList.remove('open');editingIndex=-1;});
+    window.addEventListener('resize',()=>{if(editor.classList.contains('open'))drawEditor();});
 
     // Installable Android PWA: updates are picked up automatically by the service worker.
     let installPromptEvent = null;
