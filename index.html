@@ -2,7 +2,13 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e3a8a" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <title>محول الصور الذكي | PDF & OCR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,6 +22,9 @@
     header { background:linear-gradient(135deg,#1e3a8a,#2563eb); color:#fff; padding:18px 24px; text-align:center; box-shadow:0 4px 12px rgba(0,0,0,.08); }
     header h1 { margin:0; font-size:1.5rem; font-weight:800; }
     header p { margin:4px 0 0; font-size:.9rem; opacity:.9; }
+    .install-app { display:none; margin:12px auto 0; padding:9px 18px; border:1px solid rgba(255,255,255,.5); border-radius:999px; background:#fff; color:#1e3a8a; font-weight:800; cursor:pointer; }
+    .install-app.show { display:inline-flex; align-items:center; gap:8px; }
+    @media(max-width:600px) { header { padding:14px 12px; } header h1 { font-size:1.2rem; } .container { margin:14px auto; padding:0 10px; } }
     .container { max-width:1150px; margin:24px auto; padding:0 16px; }
     .upload-zone { background:var(--card); border:2.5px dashed #93c5fd; border-radius:var(--radius); padding:32px 20px; text-align:center; cursor:pointer; transition:.25s; margin-bottom:20px; }
     .upload-zone:hover,.upload-zone.dragover { background:#eff6ff; border-color:var(--primary); }
@@ -65,7 +74,7 @@
   </style>
 </head>
 <body>
-  <header><h1>📄 محول الصور الذكي (PDF & OCR)</h1><p>حوّل صورك إلى PDF أو استخرج النصوص منها وعدّلها واطبعها مباشرة من المتصفح</p></header>
+  <header><h1>📄 محول الصور الذكي (PDF & OCR)</h1><p>حوّل صورك إلى PDF أو استخرج النصوص منها وعدّلها واطبعها مباشرة من المتصفح</p><button class="install-app" id="installAppBtn">⬇️ تثبيت التطبيق</button></header>
   <div class="container">
     <div class="upload-zone" id="uploadZone"><div class="icon">🖼️</div><h3>اسحب الصور وأفلتها هنا، أو اضغط للاختيار</h3><span>يدعم صيغ JPG, PNG, WEBP — يمكنك اختيار صورة واحدة أو عدة صور معاً</span><input type="file" id="fileInput" accept="image/*" multiple hidden /></div>
     <div class="tabs"><button class="tab-btn active" data-tab="pdfPanel">📑 تحويل الصور إلى PDF وطباعتها</button><button class="tab-btn" data-tab="ocrPanel">📝 استخراج النص (OCR) وتعديله</button></div>
@@ -237,6 +246,26 @@
       const content=document.createElement('div');content.className='print-text-content';content.dir=ocrText.dir||'rtl';content.textContent=ocrText.value;printArea.replaceChildren(content);window.print();
     });
     window.addEventListener('afterprint',()=>{printArea.innerHTML='';});
+
+    // Installable Android PWA: updates are picked up automatically by the service worker.
+    let installPromptEvent = null;
+    const installAppBtn = document.getElementById('installAppBtn');
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      installPromptEvent = event;
+      installAppBtn.classList.add('show');
+    });
+    installAppBtn.addEventListener('click', async () => {
+      if (!installPromptEvent) return;
+      installPromptEvent.prompt();
+      await installPromptEvent.userChoice;
+      installPromptEvent = null;
+      installAppBtn.classList.remove('show');
+    });
+    window.addEventListener('appinstalled', () => installAppBtn.classList.remove('show'));
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(err => console.warn('Service worker:', err)));
+    }
   </script>
 </body>
 </html>
